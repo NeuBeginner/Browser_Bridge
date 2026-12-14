@@ -1,0 +1,17 @@
+node_modules/
+output/
+profiles/
+logs/
+screenshots/
+.env
+.env.*
+!.env.example
+__pycache__/
+*.pyc
+*.db
+*.sqlite
+*.sqlite3
+*.lnk
+agent_ui/agent.db
+response.json
+prompt.txt

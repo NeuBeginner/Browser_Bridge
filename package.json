@@ -1,0 +1,17 @@
+{
+  "name": "browser-bridge-qa",
+  "version": "1.0.0",
+  "description": "Standard Playwright QA runner with Modal deployment wrapper",
+  "type": "module",
+  "scripts": {
+    "start": "node src/index.mjs",
+    "check": "node src/index.mjs",
+    "proxy": "node src/local_proxy.mjs"
+  },
+  "dependencies": {
+    "patchright": "^1.66.0"
+  },
+  "devDependencies": {
+    "@ngrok/ngrok": "^1.8.1"
+  }
+}

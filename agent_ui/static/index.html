@@ -1,0 +1,934 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Browser Bridge — Локальный Агент</title>
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f1117;
+      --panel: #161a23;
+      --panel-2: #1e2433;
+      --border: #2a3142;
+      --text: #e6eaf2;
+      --muted: #8b95a9;
+      --accent: #4f8cff;
+      --accent-hover: #3b78eb;
+      --danger: #e55353;
+      --ok: #3fb950;
+      --warn: #d29922;
+      --user-bubble: #1f2b44;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; height: 100%;
+      background: var(--bg); color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 14px; line-height: 1.5;
+    }
+    .app { display: grid; grid-template-columns: 280px 1fr; height: 100vh; }
+
+    /* Sidebar */
+    .sidebar {
+      background: var(--panel); border-right: 1px solid var(--border);
+      display: flex; flex-direction: column; overflow: hidden;
+    }
+    .sidebar-head { padding: 14px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 10px; }
+    .brand { font-weight: 700; font-size: 15px; display: flex; align-items: center; justify-content: space-between; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); display: inline-block; }
+    .dot.err { background: var(--danger); }
+
+    .btn {
+      background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 7px 11px; cursor: pointer; font-size: 13px;
+      transition: background .15s, border-color .15s;
+    }
+    .btn:hover { background: #262e40; }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+    .btn.primary:hover { background: var(--accent-hover); }
+    .btn.danger { color: #ff8080; border-color: #552b2b; }
+    .btn:disabled { opacity: .5; cursor: not-allowed; }
+
+    .profile-box { display: flex; gap: 6px; }
+    .profile-box select { flex: 1; }
+    select, input[type="text"], input:not([type]), textarea {
+      background: var(--bg); color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 7px 10px; font-family: inherit; font-size: 13px;
+    }
+    select:focus, input:focus, textarea:focus { outline: none; border-color: var(--accent); }
+
+    .sessions { flex: 1; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 4px; }
+    .session-item {
+      padding: 9px 10px; border-radius: 8px; cursor: pointer;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      border: 1px solid transparent;
+    }
+    .session-item:hover { background: var(--panel-2); }
+    .session-item.active { background: var(--panel-2); border-color: var(--accent); }
+    .session-meta { min-width: 0; flex: 1; }
+    .session-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+    .session-sub { font-size: 11px; color: var(--muted); }
+    .icon-btn {
+      background: transparent; border: none; color: var(--muted); cursor: pointer;
+      padding: 3px 6px; border-radius: 6px; font-size: 13px;
+    }
+    .icon-btn:hover { background: rgba(255,255,255,.08); color: var(--text); }
+
+    /* Main */
+    .main { display: flex; flex-direction: column; height: 100vh; overflow: hidden; position: relative; }
+    .topbar {
+      padding: 10px 18px; border-bottom: 1px solid var(--border); background: var(--panel);
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    }
+    .topbar-left { min-width: 0; }
+    .topbar-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .topbar-sub { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .topbar-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+
+    /* Workspace & tools bar */
+    .tools-bar {
+      padding: 8px 18px; border-bottom: 1px solid var(--border); background: #131720;
+      display: flex; align-items: center; flex-wrap: wrap; gap: 12px; font-size: 12.5px;
+    }
+    .toggle-label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; }
+    .toggle-label.warn { color: #f0b75c; }
+    .ws-group { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 260px; }
+    .ws-group input { flex: 1; padding: 5px 9px; font-size: 12.5px; }
+    .ws-status { font-size: 12px; color: var(--muted); white-space: nowrap; }
+    .ws-status.ok { color: var(--ok); }
+    .ws-status.err { color: #ff8080; }
+
+    .messages {
+      flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 16px;
+    }
+    .empty-state { margin: auto; text-align: center; max-width: 500px; color: var(--muted); }
+    .empty-state h2 { color: var(--text); margin-bottom: 8px; font-size: 18px; }
+
+    .msg { max-width: 920px; width: 100%; margin: 0 auto; }
+    .msg.user { display: flex; flex-direction: column; align-items: flex-end; }
+    .bubble {
+      border-radius: 12px; padding: 12px 16px; max-width: 85%;
+      word-wrap: break-word; overflow-wrap: anywhere;
+    }
+    .msg.user .bubble { background: var(--user-bubble); border: 1px solid #2d3e63; white-space: pre-wrap; }
+    .msg.assistant .bubble {
+      background: var(--panel); border: 1px solid var(--border); max-width: 100%; width: 100%;
+    }
+    .msg-attachments { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+    .chip {
+      display: inline-flex; align-items: center; gap: 6px;
+      background: var(--panel-2); border: 1px solid var(--border);
+      border-radius: 999px; padding: 3px 10px; font-size: 12px; color: var(--text);
+    }
+    .chip small { color: var(--muted); }
+    .chip button {
+      background: none; border: none; color: var(--muted); cursor: pointer; padding: 0; font-size: 14px; line-height: 1;
+    }
+    .chip button:hover { color: var(--danger); }
+
+    /* Tool steps trace */
+    .tool-trace {
+      margin-bottom: 12px; background: #10141d; border: 1px solid var(--border);
+      border-radius: 8px; padding: 8px 10px; font-size: 12.5px;
+    }
+    .tool-trace summary { cursor: pointer; color: #9fc0ff; font-weight: 500; user-select: none; }
+    .tool-step {
+      margin-top: 8px; padding-top: 8px; border-top: 1px solid #22293a;
+    }
+    .tool-step-head { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+    .tool-step-name { font-family: Consolas, monospace; color: #c9d6ff; }
+    .tool-step-badge { font-size: 11px; padding: 1px 6px; border-radius: 4px; }
+    .tool-step-badge.ok { background: rgba(63,185,80,.15); color: var(--ok); }
+    .tool-step-badge.err { background: rgba(229,83,83,.15); color: #ff8080; }
+    .tool-step pre {
+      margin: 4px 0 0; padding: 8px; background: #0a0c11; border: 1px solid #22293a;
+      border-radius: 6px; max-height: 180px; overflow: auto; font-size: 11.5px; white-space: pre-wrap;
+    }
+
+    .msg-footer {
+      display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+      margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border);
+      font-size: 12px; color: var(--muted);
+    }
+    .msg-actions { display: flex; gap: 6px; }
+
+    /* Markdown inside assistant bubble */
+    .md > :first-child { margin-top: 0; }
+    .md > :last-child { margin-bottom: 0; }
+    .md pre {
+      background: #0b0d13; border: 1px solid var(--border); border-radius: 8px;
+      padding: 12px; overflow-x: auto; font-size: 13px;
+    }
+    .md code { font-family: Consolas, "JetBrains Mono", monospace; font-size: 12.5px; }
+    .md :not(pre) > code { background: #22293a; padding: 2px 5px; border-radius: 4px; }
+    .md table { border-collapse: collapse; width: 100%; margin: 10px 0; }
+    .md th, .md td { border: 1px solid var(--border); padding: 6px 10px; text-align: left; }
+    .md th { background: var(--panel-2); }
+    .md a { color: #7db1ff; }
+    .md blockquote { border-left: 3px solid var(--accent); margin: 8px 0; padding: 2px 12px; color: var(--muted); }
+
+    /* Composer */
+    .composer-wrap { border-top: 1px solid var(--border); background: var(--panel); padding: 12px 18px; }
+    .composer { max-width: 920px; margin: 0 auto; display: flex; flex-direction: column; gap: 8px; }
+    .pending-files { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .input-row { display: flex; gap: 8px; align-items: flex-end; }
+    .input-row textarea {
+      flex: 1; resize: none; min-height: 44px; max-height: 200px; padding: 10px 12px;
+    }
+    .status-bar { font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; min-height: 18px; }
+    .status-bar .err { color: #ff8080; }
+
+    /* Drop overlay */
+    .drop-overlay {
+      position: fixed; inset: 0; background: rgba(15, 17, 23, 0.86);
+      border: 3px dashed var(--accent); z-index: 50;
+      display: none; align-items: center; justify-content: center; text-align: center;
+      font-size: 20px; font-weight: 600; color: var(--accent); pointer-events: none; padding: 24px;
+    }
+    .drop-overlay.show { display: flex; }
+
+    /* Modal */
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(0, 0, 0, .65);
+      display: none; align-items: center; justify-content: center; z-index: 60;
+    }
+    .modal-backdrop.show { display: flex; }
+    .modal {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+      width: min(560px, 92vw); padding: 18px; display: flex; flex-direction: column; gap: 12px;
+    }
+    .modal h3 { margin: 0; font-size: 16px; }
+    .field { display: flex; flex-direction: column; gap: 5px; }
+    .field label { font-size: 12px; color: var(--muted); }
+    .modal-actions { display: flex; justify-content: space-between; gap: 8px; margin-top: 6px; }
+  </style>
+</head>
+<body>
+  <div class="drop-overlay" id="dropOverlay">Отпустите файлы, ZIP-архивы или целую папку с кодом</div>
+
+  <div class="app">
+    <aside class="sidebar">
+      <div class="sidebar-head">
+        <div class="brand">
+          <span>Browser Bridge Agent</span>
+          <span class="dot" id="bridgeDot" title="Статус конфигурации моста"></span>
+        </div>
+        <button class="btn primary" id="newChatBtn">+ Новый чат</button>
+        <div class="profile-box">
+          <select id="profileSelect" title="Профиль агента"></select>
+          <button class="btn" id="editProfileBtn" title="Настроить профили">⚙</button>
+        </div>
+      </div>
+      <div class="sessions" id="sessionsList"></div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="topbar-left">
+          <div class="topbar-title" id="chatTitle">Новый диалог</div>
+          <div class="topbar-sub" id="chatSub">Drag-and-drop файлов, ZIP-архивов, папок с кодом или Ctrl+V скриншотов</div>
+        </div>
+        <div class="topbar-right">
+          <select id="modelSelect" title="Модель Gemini"></select>
+          <button class="btn" id="exportBtn" style="display:none">Скачать .md</button>
+        </div>
+      </header>
+
+      <div class="tools-bar">
+        <label class="toggle-label" title="Разрешить агенту в цикле ReAct вызывать list_dir, read_file и search_text в рабочей папке">
+          <input type="checkbox" id="toolsEnabled" />
+          <span>Инструменты (ReAct)</span>
+        </label>
+        <label class="toggle-label warn" title="Разрешить write_file и replace_in_file внутри рабочей папки">
+          <input type="checkbox" id="allowWrite" disabled />
+          <span>Запись файлов</span>
+        </label>
+        <div class="ws-group">
+          <input type="text" id="workspaceInput" placeholder="Рабочая папка, например D:\AI\Browser_Bridge" />
+          <button class="btn" id="checkWsBtn">Проверить</button>
+          <span class="ws-status" id="wsStatus"></span>
+        </div>
+      </div>
+
+      <section class="messages" id="messagesBox"></section>
+
+      <div class="composer-wrap">
+        <div class="composer">
+          <div class="pending-files" id="pendingFiles"></div>
+          <div class="input-row">
+            <input type="file" id="fileInput" multiple hidden />
+            <input type="file" id="folderInput" webkitdirectory directory multiple hidden />
+            <button class="btn" id="attachBtn" title="Прикрепить файлы или ZIP">📎</button>
+            <button class="btn" id="folderBtn" title="Прикрепить папку с кодом (склеится в контекст)">📁</button>
+            <textarea id="promptInput" rows="1" placeholder="Введите задачу... (Enter — отправить, Shift+Enter — перенос, Ctrl+V — вставить скриншот)"></textarea>
+            <button class="btn primary" id="sendBtn">Отправить</button>
+          </div>
+          <div class="status-bar">
+            <span id="statusText"></span>
+            <span id="limitsText"></span>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Модалка профилей -->
+  <div class="modal-backdrop" id="profileModal">
+    <div class="modal">
+      <h3>Профили агента</h3>
+      <div class="field">
+        <label>Выберите профиль для редактирования или создайте новый</label>
+        <div style="display:flex; gap:8px;">
+          <select id="modalProfileSelect" style="flex:1"></select>
+          <button class="btn" id="modalNewProfileBtn">+ Новый</button>
+        </div>
+      </div>
+      <div class="field">
+        <label>Название</label>
+        <input id="profName" placeholder="Например: Архитектор Python" />
+      </div>
+      <div class="field">
+        <label>Модель по умолчанию</label>
+        <select id="profModel"></select>
+      </div>
+      <div class="field">
+        <label>Системный промпт (добавляется на первом сообщении ветки)</label>
+        <textarea id="profPrompt" rows="6" placeholder="Опишите роль, правила анализа файлов и формат вывода..."></textarea>
+      </div>
+      <div class="modal-actions">
+        <button class="btn danger" id="profDeleteBtn">Удалить</button>
+        <div style="display:flex; gap:8px;">
+          <button class="btn" id="profCancelBtn">Закрыть</button>
+          <button class="btn primary" id="profSaveBtn">Сохранить</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const IGNORED_DIRS = new Set([
+      ".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", ".next", ".idea", ".vscode"
+    ]);
+
+    const state = {
+      config: { models: ["Fast", "Pro", "Thinking", "Auto"], max_files: 10, max_raw_files: 300, max_file_mb: 25, default_workspace: "" },
+      profiles: [],
+      sessions: [],
+      currentSessionId: null,
+      currentSession: null,
+      messages: [],
+      // [{ file: File, relPath: string }]
+      pendingFiles: [],
+      busy: false,
+      editingProfileId: null,
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    function formatSize(bytes) {
+      if (bytes < 1024) return bytes + " B";
+      if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
+      return (bytes / (1024 * 1024)).toFixed(2) + " MB";
+    }
+
+    function renderMarkdown(md) {
+      if (window.marked && window.DOMPurify) {
+        return DOMPurify.sanitize(marked.parse(md || "", { breaks: true, gfm: true }));
+      }
+      const esc = (md || "").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+      return `<pre>${esc}</pre>`;
+    }
+
+    function setStatus(text, isErr = false) {
+      const el = $("statusText");
+      el.textContent = text;
+      el.className = isErr ? "err" : "";
+    }
+
+    async function api(url, opts = {}) {
+      const res = await fetch(url, opts);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+      return data;
+    }
+
+    function shouldSkipRelPath(relPath) {
+      const parts = relPath.replace(/\\/g, "/").split("/");
+      return parts.slice(0, -1).some((p) => IGNORED_DIRS.has(p));
+    }
+
+    function addFileEntries(entries) {
+      const maxBytes = state.config.max_file_mb * 1024 * 1024;
+      const maxRaw = state.config.max_raw_files || 300;
+      let skipped = 0;
+
+      for (const { file, relPath } of entries) {
+        if (shouldSkipRelPath(relPath)) {
+          skipped++;
+          continue;
+        }
+        if (state.pendingFiles.length >= maxRaw) {
+          setStatus(`Достигнут лимит ${maxRaw} файлов за один запрос.`, true);
+          break;
+        }
+        if (file.size > maxBytes) {
+          setStatus(`Файл "${relPath}" больше ${state.config.max_file_mb} МБ и пропущен.`, true);
+          continue;
+        }
+        state.pendingFiles.push({ file, relPath });
+      }
+      if (skipped > 0) {
+        setStatus(`Пропущено служебных файлов (.git/node_modules и т. п.): ${skipped}.`);
+      }
+      renderPendingFiles();
+    }
+
+    async function readEntryRecursively(entry, prefix = "") {
+      if (entry.isFile) {
+        return new Promise((resolve) => {
+          entry.file(
+            (file) => resolve([{ file, relPath: prefix ? `${prefix}/${file.name}` : file.name }]),
+            () => resolve([])
+          );
+        });
+      }
+      if (entry.isDirectory) {
+        if (IGNORED_DIRS.has(entry.name)) return [];
+        const reader = entry.createReader();
+        const dirPath = prefix ? `${prefix}/${entry.name}` : entry.name;
+        const all = [];
+        while (true) {
+          const batch = await new Promise((resolve) => reader.readEntries(resolve, () => resolve([])));
+          if (!batch.length) break;
+          for (const child of batch) {
+            const nested = await readEntryRecursively(child, dirPath);
+            all.push(...nested);
+          }
+        }
+        return all;
+      }
+      return [];
+    }
+
+    function renderPendingFiles() {
+      const box = $("pendingFiles");
+      box.innerHTML = "";
+      if (!state.pendingFiles.length) return;
+
+      const totalSize = state.pendingFiles.reduce((acc, x) => acc + x.file.size, 0);
+      const hasFolderOrZip = state.pendingFiles.some(
+        (x) => x.relPath.includes("/") || x.relPath.toLowerCase().endsWith(".zip")
+      );
+
+      if (state.pendingFiles.length > 6) {
+        const chip = document.createElement("span");
+        chip.className = "chip";
+        chip.innerHTML = `<span>📦 Файлов в пакете: ${state.pendingFiles.length} (автосклейка контекста)</span><small>${formatSize(totalSize)}</small><button title="Очистить всё">&times;</button>`;
+        chip.querySelector("button").onclick = () => {
+          state.pendingFiles = [];
+          renderPendingFiles();
+        };
+        box.appendChild(chip);
+        return;
+      }
+
+      state.pendingFiles.forEach((item, idx) => {
+        const chip = document.createElement("span");
+        chip.className = "chip";
+        const icon = item.relPath.toLowerCase().endsWith(".zip") ? "🗜 " : item.relPath.includes("/") ? "📁 " : "";
+        chip.innerHTML = `<span></span><small>${formatSize(item.file.size)}</small><button title="Убрать">&times;</button>`;
+        chip.querySelector("span").textContent = icon + item.relPath;
+        chip.querySelector("button").onclick = () => {
+          state.pendingFiles.splice(idx, 1);
+          renderPendingFiles();
+        };
+        box.appendChild(chip);
+      });
+
+      if (hasFolderOrZip) {
+        const note = document.createElement("small");
+        note.style.color = "var(--muted)";
+        note.textContent = "ZIP/папка будут автоматически распакованы и склеены";
+        box.appendChild(note);
+      }
+    }
+
+    function renderProfiles() {
+      const sel = $("profileSelect");
+      const current = sel.value;
+      sel.innerHTML = "";
+      state.profiles.forEach((p) => {
+        const opt = document.createElement("option");
+        opt.value = p.id;
+        opt.textContent = p.name;
+        sel.appendChild(opt);
+      });
+      if (current && state.profiles.some((p) => p.id === current)) {
+        sel.value = current;
+      }
+      applyProfileModelIfNew();
+    }
+
+    function applyProfileModelIfNew() {
+      if (state.currentSessionId) return;
+      const p = state.profiles.find((x) => x.id === $("profileSelect").value);
+      if (p && p.default_model) $("modelSelect").value = p.default_model;
+    }
+
+    function renderSessions() {
+      const box = $("sessionsList");
+      box.innerHTML = "";
+      state.sessions.forEach((s) => {
+        const div = document.createElement("div");
+        div.className = "session-item" + (s.id === state.currentSessionId ? " active" : "");
+        div.innerHTML = `
+          <div class="session-meta">
+            <div class="session-title"></div>
+            <div class="session-sub"></div>
+          </div>
+          <button class="icon-btn" title="Удалить чат">✕</button>
+        `;
+        div.querySelector(".session-title").textContent = s.title;
+        const toolsMark = s.tools_enabled ? " · 🛠" : "";
+        div.querySelector(".session-sub").textContent = `${s.profile_name || "Без профиля"} · ${s.model}${toolsMark}`;
+        div.onclick = (e) => {
+          if (e.target.tagName === "BUTTON") return;
+          openSession(s.id);
+        };
+        div.querySelector("button").onclick = async (e) => {
+          e.stopPropagation();
+          if (!confirm(`Удалить диалог "${s.title}"?`)) return;
+          await api(`/api/sessions/${s.id}`, { method: "DELETE" });
+          if (state.currentSessionId === s.id) startNewChat();
+          await refreshSessions();
+        };
+        box.appendChild(div);
+      });
+    }
+
+    function renderMessages() {
+      const box = $("messagesBox");
+      box.innerHTML = "";
+      if (!state.messages.length) {
+        const p = state.profiles.find((x) => x.id === $("profileSelect").value);
+        box.innerHTML = `
+          <div class="empty-state">
+            <h2>${p ? p.name : "Локальный агент"}</h2>
+            <p>Скидывайте файлы, ZIP-архивы или целые папки с кодом. Чтобы агент сам читал и правил файлы на диске, включите <b>Инструменты (ReAct)</b> и укажите рабочую папку выше.</p>
+          </div>
+        `;
+        return;
+      }
+
+      state.messages.forEach((m, idx) => {
+        const wrap = document.createElement("div");
+        wrap.className = `msg ${m.role}`;
+
+        if (m.attachments && m.attachments.length) {
+          const att = document.createElement("div");
+          att.className = "msg-attachments";
+          m.attachments.forEach((a) => {
+            const chip = document.createElement("span");
+            chip.className = "chip";
+            chip.textContent = `📎 ${a.name} (${formatSize(a.size || 0)})`;
+            att.appendChild(chip);
+          });
+          wrap.appendChild(att);
+        }
+
+        const bubble = document.createElement("div");
+        bubble.className = "bubble";
+
+        if (m.role === "user") {
+          bubble.textContent = m.content;
+        } else {
+          if (m.tool_steps && m.tool_steps.length) {
+            const details = document.createElement("details");
+            details.className = "tool-trace";
+            const summary = document.createElement("summary");
+            summary.textContent = `🛠 Выполнено локальных инструментов: ${m.tool_steps.length}`;
+            details.appendChild(summary);
+
+            m.tool_steps.forEach((st) => {
+              const stepEl = document.createElement("div");
+              stepEl.className = "tool-step";
+              stepEl.innerHTML = `
+                <div class="tool-step-head">
+                  <span class="tool-step-name"></span>
+                  <span class="tool-step-badge ${st.ok ? "ok" : "err"}">${st.ok ? "OK" : "ERR"}</span>
+                </div>
+                <pre></pre>
+              `;
+              stepEl.querySelector(".tool-step-name").textContent =
+                `#${st.step} ${st.name}(${JSON.stringify(st.args || {})})`;
+              stepEl.querySelector("pre").textContent = st.output_preview || "";
+              details.appendChild(stepEl);
+            });
+            bubble.appendChild(details);
+          }
+
+          const mdDiv = document.createElement("div");
+          mdDiv.className = "md";
+          mdDiv.innerHTML = renderMarkdown(m.content);
+          bubble.appendChild(mdDiv);
+
+          const foot = document.createElement("div");
+          foot.className = "msg-footer";
+          const sec = m.elapsed_ms ? `${(m.elapsed_ms / 1000).toFixed(1)}s` : "";
+          const metaText = [m.model_selected, sec, m.markdown_source].filter(Boolean).join(" · ");
+          foot.innerHTML = `<span></span><div class="msg-actions"></div>`;
+          foot.querySelector("span").textContent = metaText;
+
+          const actions = foot.querySelector(".msg-actions");
+          const copyBtn = document.createElement("button");
+          copyBtn.className = "icon-btn";
+          copyBtn.textContent = "Копировать MD";
+          copyBtn.onclick = async () => {
+            await navigator.clipboard.writeText(m.content);
+            copyBtn.textContent = "Скопировано ✓";
+            setTimeout(() => (copyBtn.textContent = "Копировать MD"), 1500);
+          };
+
+          const dlBtn = document.createElement("button");
+          dlBtn.className = "icon-btn";
+          dlBtn.textContent = ".md";
+          dlBtn.title = "Сохранить ответ в файл";
+          dlBtn.onclick = () => {
+            const blob = new Blob([m.content], { type: "text/markdown;charset=utf-8" });
+            const a = document.createElement("a");
+            a.href = URL.createObjectURL(blob);
+            a.download = `reply_${idx + 1}.md`;
+            a.click();
+            URL.revokeObjectURL(a.href);
+          };
+
+          actions.append(copyBtn, dlBtn);
+          bubble.appendChild(foot);
+        }
+
+        wrap.appendChild(bubble);
+        box.appendChild(wrap);
+      });
+
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function syncWriteCheckbox() {
+      const enabled = $("toolsEnabled").checked;
+      $("allowWrite").disabled = !enabled;
+      if (!enabled) $("allowWrite").checked = false;
+    }
+
+    function updateHeader() {
+      if (state.currentSession) {
+        $("chatTitle").textContent = state.currentSession.title;
+        $("chatSub").textContent = state.currentSession.chat_url || "Ожидает создания ветки в Gemini";
+        $("exportBtn").style.display = "inline-block";
+        if (state.currentSession.profile_id) $("profileSelect").value = state.currentSession.profile_id;
+        if (state.currentSession.model) $("modelSelect").value = state.currentSession.model;
+        if (state.currentSession.workspace_dir) $("workspaceInput").value = state.currentSession.workspace_dir;
+        $("toolsEnabled").checked = Boolean(state.currentSession.tools_enabled);
+        $("allowWrite").checked = Boolean(state.currentSession.allow_write);
+        syncWriteCheckbox();
+      } else {
+        $("chatTitle").textContent = "Новый диалог";
+        $("chatSub").textContent = "Drag-and-drop файлов, ZIP-архивов, папок с кодом или Ctrl+V скриншотов";
+        $("exportBtn").style.display = "none";
+      }
+    }
+
+    function startNewChat() {
+      state.currentSessionId = null;
+      state.currentSession = null;
+      state.messages = [];
+      applyProfileModelIfNew();
+      updateHeader();
+      renderSessions();
+      renderMessages();
+      $("promptInput").focus();
+    }
+
+    async function openSession(id) {
+      const data = await api(`/api/sessions/${id}`);
+      state.currentSessionId = id;
+      state.currentSession = data.session;
+      state.messages = data.messages;
+      updateHeader();
+      renderSessions();
+      renderMessages();
+    }
+
+    async function refreshSessions() {
+      state.sessions = await api("/api/sessions");
+      renderSessions();
+    }
+
+    async function verifyWorkspace() {
+      const path = $("workspaceInput").value.trim();
+      const el = $("wsStatus");
+      if (!path) {
+        el.textContent = "";
+        el.className = "ws-status";
+        return;
+      }
+      try {
+        const res = await api("/api/workspace/check", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ path }),
+        });
+        if (res.ok) {
+          $("workspaceInput").value = res.path;
+          el.textContent = `✓ доступно (${res.entries} эл.)`;
+          el.className = "ws-status ok";
+        } else {
+          el.textContent = `✕ ${res.detail}`;
+          el.className = "ws-status err";
+        }
+      } catch (err) {
+        el.textContent = `✕ ${err.message}`;
+        el.className = "ws-status err";
+      }
+    }
+
+    async function sendMessage() {
+      if (state.busy) return;
+      const prompt = $("promptInput").value.trim();
+      if (!prompt && !state.pendingFiles.length) return;
+
+      state.busy = true;
+      $("sendBtn").disabled = true;
+      $("attachBtn").disabled = true;
+      $("folderBtn").disabled = true;
+
+      const toolsOn = $("toolsEnabled").checked;
+      const started = Date.now();
+      const label = toolsOn
+        ? "Выполнение задачи агентом (ReAct + Browser Bridge)"
+        : "Отправка в Gemini через Browser Bridge";
+      const timer = setInterval(() => {
+        const s = Math.floor((Date.now() - started) / 1000);
+        setStatus(`${label}... (${s}s)`);
+      }, 500);
+      setStatus(`${label}...`);
+
+      try {
+        const fd = new FormData();
+        fd.append("prompt", prompt);
+        fd.append("session_id", state.currentSessionId || "");
+        fd.append("profile_id", $("profileSelect").value || "");
+        fd.append("model", $("modelSelect").value || "Pro");
+        fd.append("workspace_dir", $("workspaceInput").value.trim());
+        fd.append("tools_enabled", String(toolsOn));
+        fd.append("allow_write", String($("allowWrite").checked));
+
+        const relPaths = state.pendingFiles.map((x) => x.relPath);
+        fd.append("file_paths", JSON.stringify(relPaths));
+        state.pendingFiles.forEach((x) => fd.append("files", x.file, x.file.name));
+
+        const data = await api("/api/chat", { method: "POST", body: fd });
+        state.currentSessionId = data.session.id;
+        state.currentSession = data.session;
+        state.messages = data.messages;
+        state.pendingFiles = [];
+        $("promptInput").value = "";
+        autoResizeTextarea();
+        renderPendingFiles();
+        updateHeader();
+        renderMessages();
+        await refreshSessions();
+        setStatus("Готово.");
+      } catch (err) {
+        setStatus(err.message, true);
+      } finally {
+        clearInterval(timer);
+        state.busy = false;
+        $("sendBtn").disabled = false;
+        $("attachBtn").disabled = false;
+        $("folderBtn").disabled = false;
+        $("promptInput").focus();
+      }
+    }
+
+    function autoResizeTextarea() {
+      const ta = $("promptInput");
+      ta.style.height = "auto";
+      ta.style.height = Math.min(ta.scrollHeight, 200) + "px";
+    }
+
+    // --- Profile modal ---
+    function openProfileModal() {
+      const sel = $("modalProfileSelect");
+      sel.innerHTML = "";
+      state.profiles.forEach((p) => {
+        const opt = document.createElement("option");
+        opt.value = p.id;
+        opt.textContent = p.name;
+        sel.appendChild(opt);
+      });
+      sel.value = $("profileSelect").value || (state.profiles[0] && state.profiles[0].id) || "";
+      loadProfileToForm(sel.value);
+      $("profileModal").classList.add("show");
+    }
+
+    function loadProfileToForm(id) {
+      const p = state.profiles.find((x) => x.id === id);
+      if (p) {
+        state.editingProfileId = p.id;
+        $("profName").value = p.name;
+        $("profModel").value = p.default_model || "Pro";
+        $("profPrompt").value = p.system_prompt || "";
+        $("profDeleteBtn").style.visibility = "visible";
+      } else {
+        state.editingProfileId = null;
+        $("profName").value = "";
+        $("profModel").value = "Pro";
+        $("profPrompt").value = "";
+        $("profDeleteBtn").style.visibility = "hidden";
+      }
+    }
+
+    async function init() {
+      state.config = await api("/api/config");
+      $("bridgeDot").className = "dot" + (state.config.bridge_configured ? "" : " err");
+      $("workspaceInput").value = state.config.default_workspace || "";
+      $("limitsText").textContent = `Файлы: до ${state.config.max_files} напрямую или ZIP/папка до ${state.config.max_raw_files} файлов (автосклейка)`;
+
+      [$("modelSelect"), $("profModel")].forEach((sel) => {
+        sel.innerHTML = "";
+        state.config.models.forEach((m) => {
+          const opt = document.createElement("option");
+          opt.value = m;
+          opt.textContent = m;
+          sel.appendChild(opt);
+        });
+      });
+
+      state.profiles = await api("/api/profiles");
+      renderProfiles();
+      await refreshSessions();
+      renderMessages();
+
+      $("newChatBtn").onclick = startNewChat;
+      $("toolsEnabled").onchange = syncWriteCheckbox;
+      $("checkWsBtn").onclick = verifyWorkspace;
+      $("profileSelect").onchange = () => {
+        applyProfileModelIfNew();
+        if (!state.messages.length) renderMessages();
+      };
+      $("attachBtn").onclick = () => $("fileInput").click();
+      $("folderBtn").onclick = () => $("folderInput").click();
+      $("fileInput").onchange = (e) => {
+        addFileEntries(Array.from(e.target.files).map((f) => ({ file: f, relPath: f.name })));
+        e.target.value = "";
+      };
+      $("folderInput").onchange = (e) => {
+        addFileEntries(
+          Array.from(e.target.files).map((f) => ({ file: f, relPath: f.webkitRelativePath || f.name }))
+        );
+        e.target.value = "";
+      };
+      $("sendBtn").onclick = sendMessage;
+      $("exportBtn").onclick = () => {
+        if (state.currentSessionId) {
+          window.location.href = `/api/sessions/${state.currentSessionId}/export.md`;
+        }
+      };
+
+      const ta = $("promptInput");
+      ta.addEventListener("input", autoResizeTextarea);
+      ta.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.shiftKey) {
+          e.preventDefault();
+          sendMessage();
+        }
+      });
+      ta.addEventListener("paste", (e) => {
+        const items = e.clipboardData?.files;
+        if (items && items.length) {
+          addFileEntries(Array.from(items).map((f) => ({ file: f, relPath: f.name })));
+        }
+      });
+
+      // Global Drag & Drop (поддерживает и файлы, и целые папки)
+      let dragDepth = 0;
+      window.addEventListener("dragenter", (e) => {
+        e.preventDefault();
+        dragDepth++;
+        $("dropOverlay").classList.add("show");
+      });
+      window.addEventListener("dragover", (e) => e.preventDefault());
+      window.addEventListener("dragleave", () => {
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (dragDepth === 0) $("dropOverlay").classList.remove("show");
+      });
+      window.addEventListener("drop", async (e) => {
+        e.preventDefault();
+        dragDepth = 0;
+        $("dropOverlay").classList.remove("show");
+        const items = e.dataTransfer?.items;
+        if (items && items.length && typeof items[0].webkitGetAsEntry === "function") {
+          const collected = [];
+          for (const item of Array.from(items)) {
+            const entry = item.webkitGetAsEntry();
+            if (entry) {
+              const res = await readEntryRecursively(entry);
+              collected.push(...res);
+            }
+          }
+          if (collected.length) {
+            addFileEntries(collected);
+            return;
+          }
+        }
+        if (e.dataTransfer?.files?.length) {
+          addFileEntries(Array.from(e.dataTransfer.files).map((f) => ({ file: f, relPath: f.name })));
+        }
+      });
+
+      // Profile modal
+      $("editProfileBtn").onclick = openProfileModal;
+      $("modalProfileSelect").onchange = (e) => loadProfileToForm(e.target.value);
+      $("modalNewProfileBtn").onclick = () => loadProfileToForm(null);
+      $("profCancelBtn").onclick = () => $("profileModal").classList.remove("show");
+      $("profSaveBtn").onclick = async () => {
+        const payload = {
+          name: $("profName").value,
+          default_model: $("profModel").value,
+          system_prompt: $("profPrompt").value,
+        };
+        if (state.editingProfileId) {
+          await api(`/api/profiles/${state.editingProfileId}`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+        } else {
+          const created = await api("/api/profiles", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          state.editingProfileId = created.id;
+        }
+        state.profiles = await api("/api/profiles");
+        renderProfiles();
+        $("profileSelect").value = state.editingProfileId;
+        $("profileModal").classList.remove("show");
+      };
+      $("profDeleteBtn").onclick = async () => {
+        if (!state.editingProfileId) return;
+        if (!confirm("Удалить этот профиль?")) return;
+        await api(`/api/profiles/${state.editingProfileId}`, { method: "DELETE" });
+        state.profiles = await api("/api/profiles");
+        renderProfiles();
+        $("profileModal").classList.remove("show");
+      };
+    }
+
+    init().catch((err) => setStatus(err.message, true));
+  </script>
+</body>
+</html>
